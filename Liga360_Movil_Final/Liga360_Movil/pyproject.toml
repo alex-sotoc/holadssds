@@ -1,0 +1,13 @@
+[project]
+name = "liga360"
+version = "1.0.0"
+description = "Resultados y estadísticas de fútbol amateur"
+requires-python = ">=3.10"
+dependencies = ["flet==1.1.4", "requests>=2.32,<3"]
+
+[tool.flet]
+org = "com.liga360"
+product = "Liga 360"
+
+[tool.flet.app]
+path = "src"
