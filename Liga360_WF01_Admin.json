@@ -1,0 +1,336 @@
+{
+  "name": "LIGA360 | WF-01 Administración",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "liga360/admin",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "9b7e0bdb-eb29-4686-ac7f-b34214af8b67",
+      "name": "Webhook admin",
+      "webhookId": "5fb7640c-a86d-4328-a9dc-2d9c87fad83b",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ctChAUJujaiptk5b",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/1K6Fu1AwAI36FMdwbj9Z_nG9QtbdgrzdsGxC9YYfE6bc/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&ranges=EQUIPOS!A1:E&ranges=JUGADORES!A1:F&ranges=JORNADAS!A1:F&ranges=PARTIDOS!A1:M&ranges=GOLES!A1:E&ranges=TARJETAS!A1:G&ranges=POSICIONES!A1:M&ranges=GOLEADORES!A1:H&ranges=SANCIONES!A1:G&ranges=NOTIFICACIONES!A1:F&ranges=HORARIOS!A1:D&ranges=CONFIGURACION!A1:C",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "id": "49c6fda0-6c1c-4d46-aa8a-1bf327cb8b6d",
+      "name": "Leer base completa",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "z7QIZ9BxSNM9pWy9",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Motor determinista: PARTIDOS es la fuente oficial; las otras tablas son proyecciones.\nconst clean=v=>String(v??'').trim();\nconst num=v=>Number(v||0);\nconst headers={EQUIPOS:['id_equipo','nombre','abreviatura','color','correo'],JUGADORES:['id_jugador','id_equipo','nombre','dorsal','posicion','activo'],JORNADAS:['id_jornada','numero','fecha_cierre','estado','partidos_total','partidos_registrados'],PARTIDOS:['id_partido','id_jornada','numero','local','visitante','fecha','hora_inicio','hora_fin','estado','goles_local','goles_visitante','incidencias_json','registrado_en'],GOLES:['id_gol','id_partido','id_jugador','id_equipo','cantidad'],TARJETAS:['id_tarjeta','id_partido','id_jugador','id_equipo','amarillas','roja_directa','expulsion'],POSICIONES:['posicion','id_equipo','nombre','PJ','PG','PE','PP','GF','GC','DG','TA','TR','PTS'],GOLEADORES:['posicion','id_jugador','id_equipo','nombre','goles','amarillas_total','rojas_total','amarillas_ciclo'],SANCIONES:['id_sancion','id_jugador','id_equipo','origen','motivo','partido_suspension','estado'],NOTIFICACIONES:['id_notificacion','id_jornada','destinatario','estado','enviado_en','mensaje_id'],HORARIOS:['id_turno','dia','hora_inicio','hora_fin'],CONFIGURACION:['clave','valor','descripcion']};\nconst names=Object.keys(headers);\nfunction decode(raw){const out={}; for(let i=0;i<names.length;i++){const n=names[i], v=raw.valueRanges?.[i]?.values||[]; if(JSON.stringify(v[0])!==JSON.stringify(headers[n]))throw Error('Encabezados incorrectos: '+n);out[n]=v.slice(1).map((r,j)=>({...Object.fromEntries(headers[n].map((h,k)=>[h,r[k]??''])),_row:j+2})).filter(r=>clean(r[headers[n][0]]));}return out;}\nfunction incid(m){let a;try{a=JSON.parse(m.incidencias_json||'[]')}catch{throw Error('Incidencias inválidas '+m.id_partido)}if(!Array.isArray(a))throw Error('Incidencias inválidas');return a;}\nfunction calculate(db){\n const teams=db.EQUIPOS, players=db.JUGADORES, matches=[...db.PARTIDOS].sort((a,b)=>num(a.numero)-num(b.numero)||a.id_partido.localeCompare(b.id_partido));\n const tm=new Map(teams.map(t=>[t.id_equipo,t])), pm=new Map(players.map(p=>[p.id_jugador,p]));\n const stats=Object.fromEntries(teams.map(t=>[t.id_equipo,{id_equipo:t.id_equipo,nombre:t.nombre,PJ:0,PG:0,PE:0,PP:0,GF:0,GC:0,DG:0,TA:0,TR:0,PTS:0}]));\n const ps=Object.fromEntries(players.map(p=>[p.id_jugador,{id_jugador:p.id_jugador,id_equipo:p.id_equipo,nombre:p.nombre,goles:0,amarillas_total:0,rojas_total:0,amarillas_ciclo:0}]));\n const sanctions=[],goals=[],cards=[]; const next=(m,e,used)=>matches.find(x=>num(x.numero)>num(m.numero)&&[x.local,x.visitante].includes(e)&&!used.includes(x.id_partido));\n for(const m of matches){if(m.estado!=='FINALIZADO')continue;\n  const l=stats[m.local],v=stats[m.visitante]; if(!l||!v)throw Error('Equipo inexistente en '+m.id_partido);\n  const a=num(m.goles_local),b=num(m.goles_visitante);l.PJ++;v.PJ++;l.GF+=a;l.GC+=b;v.GF+=b;v.GC+=a;\n  if(a>b){l.PG++;l.PTS+=3;v.PP++;}else if(a<b){v.PG++;v.PTS+=3;l.PP++;}else{l.PE++;v.PE++;l.PTS++;v.PTS++;}\n  for(const x of incid(m)){const p=pm.get(x.id_jugador);if(!p||![m.local,m.visitante].includes(p.id_equipo))throw Error('Jugador inválido en '+m.id_partido);const s=ps[p.id_jugador],t=stats[p.id_equipo];const g=num(x.goles),y=num(x.amarillas),r=num(x.roja_directa);\n   if(sanctions.some(z=>z.id_jugador===p.id_jugador&&z.partido_suspension===m.id_partido)&&(g||y||r))throw Error('Incidencia de suspendido '+p.id_jugador+' en '+m.id_partido);\n   s.goles+=g;s.amarillas_total+=y;s.rojas_total+=r;s.amarillas_ciclo+=y;t.TA+=y;t.TR+=r;\n   if(g)goals.push({id_gol:m.id_partido+'-'+p.id_jugador,id_partido:m.id_partido,id_jugador:p.id_jugador,id_equipo:p.id_equipo,cantidad:g});\n   if(y||r)cards.push({id_tarjeta:m.id_partido+'-'+p.id_jugador,id_partido:m.id_partido,id_jugador:p.id_jugador,id_equipo:p.id_equipo,amarillas:y,roja_directa:r,expulsion:y===2||r?'SI':'NO'});\n   const reasons=[];while(s.amarillas_ciclo>=5){s.amarillas_ciclo-=5;reasons.push('5 AMARILLAS');}if(r)reasons.push('ROJA DIRECTA');\n   reasons.forEach((motivo,i)=>{const used=sanctions.filter(z=>z.id_jugador===p.id_jugador).map(z=>z.partido_suspension);const n=next(m,p.id_equipo,used);sanctions.push({id_sancion:m.id_partido+'-'+p.id_jugador+'-'+i,id_jugador:p.id_jugador,id_equipo:p.id_equipo,origen:m.id_partido,motivo,partido_suspension:n?.id_partido||'',estado:n?(n.estado==='FINALIZADO'?'CUMPLIDA':'PENDIENTE'):'SIN_PARTIDO'});});\n  }\n }\n const positions=Object.values(stats).map(s=>({...s,DG:s.GF-s.GC})).sort((a,b)=>b.PTS-a.PTS||b.DG-a.DG||(a.TA+a.TR)-(b.TA+b.TR)||a.nombre.localeCompare(b.nombre,'es')).map((s,i)=>({...s,posicion:i+1}));\n const scorers=Object.values(ps).sort((a,b)=>b.goles-a.goles||a.nombre.localeCompare(b.nombre,'es')||a.id_jugador.localeCompare(b.id_jugador)).map((s,i)=>({...s,posicion:i+1}));\n const jornadas=db.JORNADAS.map(j=>{const ms=matches.filter(m=>m.id_jornada===j.id_jornada),n=ms.filter(m=>m.estado==='FINALIZADO').length;return {...j,partidos_total:ms.length,partidos_registrados:n,estado:ms.length&&n===ms.length?'FINALIZADA':n?'EN_CAPTURA':'PENDIENTE'};});\n return {GOLES:goals,TARJETAS:cards,POSICIONES:positions,GOLEADORES:scorers,SANCIONES:sanctions,JORNADAS:jornadas};\n}\nconst col=n=>String.fromCharCode(64+n);\nfunction tableData(name,rows,old=[]){const h=headers[name];const values=rows.map(r=>h.map(k=>r[k]??''));while(values.length<old.length)values.push(h.map(()=>''));return values.length?{range:`${name}!A2:${col(h.length)}${values.length+1}`,values}:null;}\nfunction changes(db,projection){return Object.entries(projection).map(([n,r])=>tableData(n,r,db[n])).filter(Boolean);}\nfunction config(db){return Object.fromEntries(db.CONFIGURACION.map(r=>[r.clave,r.valor]));}\nfunction publicData(db,p){const team=db.EQUIPOS.map(({id_equipo,nombre,abreviatura,color})=>({id_equipo,nombre,abreviatura,color}));const players=db.JUGADORES.filter(x=>x.activo==='SI').map(({id_jugador,id_equipo,nombre,dorsal,posicion})=>({id_jugador,id_equipo,nombre,dorsal,posicion}));const partidos=db.PARTIDOS.map(({_row,incidencias_json,registrado_en,...m})=>m);const jornadas=p.JORNADAS.map(({_row,...j})=>j);return {success:true,actualizado_en:new Date().toISOString(),jornada_actual:jornadas.find(j=>j.estado!=='FINALIZADA')?.numero??null,equipos:team,jugadores:players,partidos,jornadas,posiciones:p.POSICIONES,goleadores:p.GOLEADORES,sanciones:p.SANCIONES};}\n\nconst req=$('Webhook admin').first().json.body||{};\nconst fail=(status,error)=>[{json:{success:false,status,error,write:false}}];\ntry{\nconst db=decode($input.first().json), action=clean(req.accion); const p=calculate(db);\nif(action==='validar_acceso')return [{json:{success:true,status:200,mensaje:'Acceso autorizado',write:false}}];\nconst m=db.PARTIDOS.find(x=>x.id_partido===clean(req.id_partido));if(!m)return fail(404,'PARTIDO_NO_ENCONTRADO');\nif(action==='consultar_estado')return [{json:{success:true,status:200,estado:m.estado,id_partido:m.id_partido,write:false}}];\nif(action!=='registrar_partido')return fail(400,'ACCION_INVALIDA');\nconst integer=(v,max)=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=max;\nif(!integer(req.goles_local,99)||!integer(req.goles_visitante,99)||!Array.isArray(req.incidencias)||req.incidencias.length>44)return fail(422,'MARCADOR_O_INCIDENCIAS_INVALIDAS');\nconst seen=new Set(), totals={[m.local]:0,[m.visitante]:0}, inc=[];\nfor(const x of req.incidencias){const pid=clean(x.id_jugador),pl=db.JUGADORES.find(y=>y.id_jugador===pid);if(!pl||pl.activo!=='SI'||![m.local,m.visitante].includes(pl.id_equipo)||seen.has(pid))return fail(422,'JUGADOR_INVALIDO_O_DUPLICADO: '+pid);seen.add(pid);\nconst g=x.goles??0,y=x.amarillas??0,r=x.roja_directa??0;if(!integer(g,99)||!integer(y,2)||!integer(r,1)||(y===2&&r===1))return fail(422,'INCIDENCIA_INVALIDA: '+pid);if(g||y||r){totals[pl.id_equipo]+=g;inc.push({id_jugador:pid,goles:g,amarillas:y,roja_directa:r});}}\nif(totals[m.local]!==req.goles_local||totals[m.visitante]!==req.goles_visitante)return fail(422,'GOLES_NO_COINCIDEN_CON_MARCADOR');\ninc.sort((a,b)=>a.id_jugador.localeCompare(b.id_jugador));\nif(m.estado==='FINALIZADO'){const prev=incid(m).sort((a,b)=>a.id_jugador.localeCompare(b.id_jugador));if(num(m.goles_local)===req.goles_local&&num(m.goles_visitante)===req.goles_visitante&&JSON.stringify(prev)===JSON.stringify(inc))return [{json:{success:true,status:200,id_partido:m.id_partido,mensaje:'Ya registrado (sin duplicar)',write:false}}];return fail(409,'PARTIDO_YA_REGISTRADO');}\nconst current=p.JORNADAS.find(j=>j.estado!=='FINALIZADA');if(!current||m.id_jornada!==current.id_jornada)return fail(409,'JORNADA_NO_HABILITADA');\nfor(const x of inc)if(p.SANCIONES.some(s=>s.id_jugador===x.id_jugador&&s.partido_suspension===m.id_partido&&s.estado==='PENDIENTE'))return fail(422,'JUGADOR_SUSPENDIDO: '+x.id_jugador);\nObject.assign(m,{estado:'FINALIZADO',goles_local:req.goles_local,goles_visitante:req.goles_visitante,incidencias_json:JSON.stringify(inc),registrado_en:new Date().toISOString()});const derived=calculate(db);const closed=derived.JORNADAS.find(j=>j.id_jornada===m.id_jornada).estado==='FINALIZADA';\nconst data=[{range:`PARTIDOS!A${m._row}:M${m._row}`,values:[headers.PARTIDOS.map(k=>m[k]??'')]},...changes(db,derived)];return [{json:{success:true,status:200,write:true,closed,id_partido:m.id_partido,id_jornada:m.id_jornada,mensaje:'Resultado registrado y estadísticas actualizadas',batch:{valueInputOption:'RAW',data}}}];\n}catch(e){return fail(422,String(e.message));}\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "id": "42fcc06d-9726-4c86-8ce8-28b46c97c7b9",
+      "name": "Validar y calcular"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "49758146-a06d-4997-a78e-f9b25c5f81f8",
+              "leftValue": "={{ $json.write === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        720,
+        0
+      ],
+      "id": "c16604b9-27d1-4b7c-a6e3-03c9d09e8917",
+      "name": "Guardar cambios"
+    },
+    {
+      "parameters": {
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/1K6Fu1AwAI36FMdwbj9Z_nG9QtbdgrzdsGxC9YYfE6bc/values:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {
+          "timeout": 30000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.batch) }}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        0
+      ],
+      "id": "73a89188-c086-4a24-b861-c2a741866e62",
+      "name": "Guardar lote",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "z7QIZ9BxSNM9pWy9",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const {batch,write,...r}=$('Validar y calcular').first().json;return [{json:r}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "id": "97aaaf2a-7f4e-46ad-abb6-799f9a3fb16f",
+      "name": "Confirmar registro"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": "={{ $json.status || 200 }}"
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        0
+      ],
+      "id": "abe30862-764e-44f2-bd2b-98c4b9c4432c",
+      "name": "Responder registro"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c3d0b9c7-da86-4137-9c70-7861a734d89f",
+              "leftValue": "={{ $(\"Confirmar registro\").first().json.closed === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        0,
+        250
+      ],
+      "id": "07448dd8-e3c3-4f9d-82f8-822bd0c2af94",
+      "name": "Jornada completa"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REEMPLAZAR_ID_WF03",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        250
+      ],
+      "id": "11b5c032-7a69-4ff7-a071-80a846f65721",
+      "name": "Ejecutar WF-03"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": "={{ $json.status || 200 }}"
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        480,
+        250
+      ],
+      "id": "5ba7970e-74c6-4c5b-8a8d-a2a10ee983bb",
+      "name": "Responder consulta o error"
+    }
+  ],
+  "connections": {
+    "Webhook admin": {
+      "main": [
+        [
+          {
+            "node": "Leer base completa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer base completa": {
+      "main": [
+        [
+          {
+            "node": "Validar y calcular",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar y calcular": {
+      "main": [
+        [
+          {
+            "node": "Guardar cambios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar cambios": {
+      "main": [
+        [
+          {
+            "node": "Guardar lote",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder consulta o error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar lote": {
+      "main": [
+        [
+          {
+            "node": "Confirmar registro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmar registro": {
+      "main": [
+        [
+          {
+            "node": "Responder registro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Responder registro": {
+      "main": [
+        [
+          {
+            "node": "Jornada completa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jornada completa": {
+      "main": [
+        [
+          {
+            "node": "Ejecutar WF-03",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Mexico_City",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "tags": []
+}

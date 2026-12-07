@@ -1,0 +1,212 @@
+{
+  "name": "LIGA360 | WF-03 Motor deportivo",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "b5d29705-fb76-43fe-a0d5-95b259a917a1",
+      "name": "Entrada interna"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 21 * * 0"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        0
+      ],
+      "id": "f7387eb7-3bc4-4bd5-a1eb-9e0a6baffc3e",
+      "name": "Domingo 21h"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ],
+      "id": "87c4a0eb-27fa-46cc-add9-be6117cd0b80",
+      "name": "Prueba manual"
+    },
+    {
+      "parameters": {
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/1K6Fu1AwAI36FMdwbj9Z_nG9QtbdgrzdsGxC9YYfE6bc/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&ranges=EQUIPOS!A1:E&ranges=JUGADORES!A1:F&ranges=JORNADAS!A1:F&ranges=PARTIDOS!A1:M&ranges=GOLES!A1:E&ranges=TARJETAS!A1:G&ranges=POSICIONES!A1:M&ranges=GOLEADORES!A1:H&ranges=SANCIONES!A1:G&ranges=NOTIFICACIONES!A1:F&ranges=HORARIOS!A1:D&ranges=CONFIGURACION!A1:C",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "id": "e6eb967b-6b4c-4238-99a5-25b3f4ceb6c7",
+      "name": "Leer base completa",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "z7QIZ9BxSNM9pWy9",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Motor determinista: PARTIDOS es la fuente oficial; las otras tablas son proyecciones.\nconst clean=v=>String(v??'').trim();\nconst num=v=>Number(v||0);\nconst headers={EQUIPOS:['id_equipo','nombre','abreviatura','color','correo'],JUGADORES:['id_jugador','id_equipo','nombre','dorsal','posicion','activo'],JORNADAS:['id_jornada','numero','fecha_cierre','estado','partidos_total','partidos_registrados'],PARTIDOS:['id_partido','id_jornada','numero','local','visitante','fecha','hora_inicio','hora_fin','estado','goles_local','goles_visitante','incidencias_json','registrado_en'],GOLES:['id_gol','id_partido','id_jugador','id_equipo','cantidad'],TARJETAS:['id_tarjeta','id_partido','id_jugador','id_equipo','amarillas','roja_directa','expulsion'],POSICIONES:['posicion','id_equipo','nombre','PJ','PG','PE','PP','GF','GC','DG','TA','TR','PTS'],GOLEADORES:['posicion','id_jugador','id_equipo','nombre','goles','amarillas_total','rojas_total','amarillas_ciclo'],SANCIONES:['id_sancion','id_jugador','id_equipo','origen','motivo','partido_suspension','estado'],NOTIFICACIONES:['id_notificacion','id_jornada','destinatario','estado','enviado_en','mensaje_id'],HORARIOS:['id_turno','dia','hora_inicio','hora_fin'],CONFIGURACION:['clave','valor','descripcion']};\nconst names=Object.keys(headers);\nfunction decode(raw){const out={}; for(let i=0;i<names.length;i++){const n=names[i], v=raw.valueRanges?.[i]?.values||[]; if(JSON.stringify(v[0])!==JSON.stringify(headers[n]))throw Error('Encabezados incorrectos: '+n);out[n]=v.slice(1).map((r,j)=>({...Object.fromEntries(headers[n].map((h,k)=>[h,r[k]??''])),_row:j+2})).filter(r=>clean(r[headers[n][0]]));}return out;}\nfunction incid(m){let a;try{a=JSON.parse(m.incidencias_json||'[]')}catch{throw Error('Incidencias inválidas '+m.id_partido)}if(!Array.isArray(a))throw Error('Incidencias inválidas');return a;}\nfunction calculate(db){\n const teams=db.EQUIPOS, players=db.JUGADORES, matches=[...db.PARTIDOS].sort((a,b)=>num(a.numero)-num(b.numero)||a.id_partido.localeCompare(b.id_partido));\n const tm=new Map(teams.map(t=>[t.id_equipo,t])), pm=new Map(players.map(p=>[p.id_jugador,p]));\n const stats=Object.fromEntries(teams.map(t=>[t.id_equipo,{id_equipo:t.id_equipo,nombre:t.nombre,PJ:0,PG:0,PE:0,PP:0,GF:0,GC:0,DG:0,TA:0,TR:0,PTS:0}]));\n const ps=Object.fromEntries(players.map(p=>[p.id_jugador,{id_jugador:p.id_jugador,id_equipo:p.id_equipo,nombre:p.nombre,goles:0,amarillas_total:0,rojas_total:0,amarillas_ciclo:0}]));\n const sanctions=[],goals=[],cards=[]; const next=(m,e,used)=>matches.find(x=>num(x.numero)>num(m.numero)&&[x.local,x.visitante].includes(e)&&!used.includes(x.id_partido));\n for(const m of matches){if(m.estado!=='FINALIZADO')continue;\n  const l=stats[m.local],v=stats[m.visitante]; if(!l||!v)throw Error('Equipo inexistente en '+m.id_partido);\n  const a=num(m.goles_local),b=num(m.goles_visitante);l.PJ++;v.PJ++;l.GF+=a;l.GC+=b;v.GF+=b;v.GC+=a;\n  if(a>b){l.PG++;l.PTS+=3;v.PP++;}else if(a<b){v.PG++;v.PTS+=3;l.PP++;}else{l.PE++;v.PE++;l.PTS++;v.PTS++;}\n  for(const x of incid(m)){const p=pm.get(x.id_jugador);if(!p||![m.local,m.visitante].includes(p.id_equipo))throw Error('Jugador inválido en '+m.id_partido);const s=ps[p.id_jugador],t=stats[p.id_equipo];const g=num(x.goles),y=num(x.amarillas),r=num(x.roja_directa);\n   if(sanctions.some(z=>z.id_jugador===p.id_jugador&&z.partido_suspension===m.id_partido)&&(g||y||r))throw Error('Incidencia de suspendido '+p.id_jugador+' en '+m.id_partido);\n   s.goles+=g;s.amarillas_total+=y;s.rojas_total+=r;s.amarillas_ciclo+=y;t.TA+=y;t.TR+=r;\n   if(g)goals.push({id_gol:m.id_partido+'-'+p.id_jugador,id_partido:m.id_partido,id_jugador:p.id_jugador,id_equipo:p.id_equipo,cantidad:g});\n   if(y||r)cards.push({id_tarjeta:m.id_partido+'-'+p.id_jugador,id_partido:m.id_partido,id_jugador:p.id_jugador,id_equipo:p.id_equipo,amarillas:y,roja_directa:r,expulsion:y===2||r?'SI':'NO'});\n   const reasons=[];while(s.amarillas_ciclo>=5){s.amarillas_ciclo-=5;reasons.push('5 AMARILLAS');}if(r)reasons.push('ROJA DIRECTA');\n   reasons.forEach((motivo,i)=>{const used=sanctions.filter(z=>z.id_jugador===p.id_jugador).map(z=>z.partido_suspension);const n=next(m,p.id_equipo,used);sanctions.push({id_sancion:m.id_partido+'-'+p.id_jugador+'-'+i,id_jugador:p.id_jugador,id_equipo:p.id_equipo,origen:m.id_partido,motivo,partido_suspension:n?.id_partido||'',estado:n?(n.estado==='FINALIZADO'?'CUMPLIDA':'PENDIENTE'):'SIN_PARTIDO'});});\n  }\n }\n const positions=Object.values(stats).map(s=>({...s,DG:s.GF-s.GC})).sort((a,b)=>b.PTS-a.PTS||b.DG-a.DG||(a.TA+a.TR)-(b.TA+b.TR)||a.nombre.localeCompare(b.nombre,'es')).map((s,i)=>({...s,posicion:i+1}));\n const scorers=Object.values(ps).sort((a,b)=>b.goles-a.goles||a.nombre.localeCompare(b.nombre,'es')||a.id_jugador.localeCompare(b.id_jugador)).map((s,i)=>({...s,posicion:i+1}));\n const jornadas=db.JORNADAS.map(j=>{const ms=matches.filter(m=>m.id_jornada===j.id_jornada),n=ms.filter(m=>m.estado==='FINALIZADO').length;return {...j,partidos_total:ms.length,partidos_registrados:n,estado:ms.length&&n===ms.length?'FINALIZADA':n?'EN_CAPTURA':'PENDIENTE'};});\n return {GOLES:goals,TARJETAS:cards,POSICIONES:positions,GOLEADORES:scorers,SANCIONES:sanctions,JORNADAS:jornadas};\n}\nconst col=n=>String.fromCharCode(64+n);\nfunction tableData(name,rows,old=[]){const h=headers[name];const values=rows.map(r=>h.map(k=>r[k]??''));while(values.length<old.length)values.push(h.map(()=>''));return values.length?{range:`${name}!A2:${col(h.length)}${values.length+1}`,values}:null;}\nfunction changes(db,projection){return Object.entries(projection).map(([n,r])=>tableData(n,r,db[n])).filter(Boolean);}\nfunction config(db){return Object.fromEntries(db.CONFIGURACION.map(r=>[r.clave,r.valor]));}\nfunction publicData(db,p){const team=db.EQUIPOS.map(({id_equipo,nombre,abreviatura,color})=>({id_equipo,nombre,abreviatura,color}));const players=db.JUGADORES.filter(x=>x.activo==='SI').map(({id_jugador,id_equipo,nombre,dorsal,posicion})=>({id_jugador,id_equipo,nombre,dorsal,posicion}));const partidos=db.PARTIDOS.map(({_row,incidencias_json,registrado_en,...m})=>m);const jornadas=p.JORNADAS.map(({_row,...j})=>j);return {success:true,actualizado_en:new Date().toISOString(),jornada_actual:jornadas.find(j=>j.estado!=='FINALIZADA')?.numero??null,equipos:team,jugadores:players,partidos,jornadas,posiciones:p.POSICIONES,goleadores:p.GOLEADORES,sanciones:p.SANCIONES};}\n\nconst db=decode($input.first().json);const p=calculate(db);return [{json:{batch:{valueInputOption:'RAW',data:changes(db,p)},jornadas:p.JORNADAS.filter(j=>j.estado==='FINALIZADA').length}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "id": "0b1a6954-42a7-47eb-9c7a-c7f3c446ef31",
+      "name": "Recalcular torneo"
+    },
+    {
+      "parameters": {
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/1K6Fu1AwAI36FMdwbj9Z_nG9QtbdgrzdsGxC9YYfE6bc/values:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {
+          "timeout": 30000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.batch) }}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "id": "767a8821-516c-42b4-8718-29c7a0baf915",
+      "name": "Actualizar proyecciones",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "z7QIZ9BxSNM9pWy9",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REEMPLAZAR_ID_WF04",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1440,
+        0
+      ],
+      "id": "ef55f7a9-bcb2-4d9a-8f81-48475689fd12",
+      "name": "Ejecutar WF-04"
+    }
+  ],
+  "connections": {
+    "Entrada interna": {
+      "main": [
+        [
+          {
+            "node": "Leer base completa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Domingo 21h": {
+      "main": [
+        [
+          {
+            "node": "Leer base completa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prueba manual": {
+      "main": [
+        [
+          {
+            "node": "Leer base completa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer base completa": {
+      "main": [
+        [
+          {
+            "node": "Recalcular torneo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recalcular torneo": {
+      "main": [
+        [
+          {
+            "node": "Actualizar proyecciones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Actualizar proyecciones": {
+      "main": [
+        [
+          {
+            "node": "Ejecutar WF-04",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Mexico_City",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "tags": []
+}
