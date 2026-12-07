@@ -1,0 +1,17 @@
+[project]
+name = "liga360registro"
+version = "1.0.0"
+description = "Registro de partidos Liga 360"
+requires-python = ">=3.10"
+dependencies = ["flet==1.1.4", "requests>=2.32,<3"]
+
+[tool.flet]
+org = "com.liga360"
+product = "Liga 360 Registro"
+bundle_id = "com.liga360.registro"
+
+[tool.flet.app]
+path = "src"
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
